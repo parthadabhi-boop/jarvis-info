@@ -1,0 +1,1827 @@
+<!DOCTYPE html>
+<!--
+  J.A.R.V.I.S. HUD. Orb scene, hand-gesture tracker and blue HUD adapted from "ULTRON Orb UI"
+  (c) 2026 Sagar Tamang, MIT License. Original project: https://sagartamang.com/projects/ultron
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>J.A.R.V.I.S.</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+} }
+</script>
+<style>
+/* ═══════════ ULTRON ORB UI (unchanged) ═══════════ */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: #000; overflow: hidden; font-family: "Courier New", monospace; }
+
+.orb-root { position: fixed; inset: 0; cursor: grab; }
+.orb-root:active { cursor: grabbing; }
+.orb-root canvas { display: block; }
+
+/* Film grain overlay */
+.overlay-grain {
+  position: fixed; inset: 0; pointer-events: none; z-index: 10; opacity: 0.06;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 150px; mix-blend-mode: screen;
+}
+/* Scanline overlay */
+.overlay-scanlines {
+  position: fixed; inset: 0; pointer-events: none; z-index: 11;
+  background: repeating-linear-gradient(to bottom, transparent 0px, transparent 2px, rgba(0,0,0,0.15) 2px, rgba(0,0,0,0.15) 4px);
+  opacity: 0.3;
+}
+/* Vignette */
+.overlay-vignette {
+  position: fixed; inset: 0; pointer-events: none; z-index: 9;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.7) 100%);
+}
+
+/* ——— HUD ——— */
+.hud { position: fixed; z-index: 20; color: #3096ff; font-family: "Courier New", monospace; user-select: none; }
+.hud-controls { bottom: 24px; right: 24px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.hud-btn {
+  min-width: 44px; height: 44px; padding: 0 12px;
+  background: rgba(0,12,20,0.55); border: 1px solid rgba(48,150,255,0.45); border-radius: 4px;
+  color: #3096ff; font-family: "Courier New", monospace; font-size: 15px; font-weight: bold; letter-spacing: 0.08em;
+  cursor: pointer; backdrop-filter: blur(2px); text-shadow: 0 0 6px rgba(48,150,255,0.7);
+  box-shadow: 0 0 12px rgba(20,155,255,0.12) inset;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.hud-btn:hover { background: rgba(0,35,60,0.7); border-color: rgba(100,168,255,0.9); box-shadow: 0 0 14px rgba(30,154,255,0.35), 0 0 12px rgba(20,155,255,0.2) inset; }
+.hud-btn:active { background: rgba(0,53,90,0.8); }
+.hud-btn[aria-pressed="true"] { background: rgba(0,70,120,0.6); border-color: #66a6ff; color: #66a6ff; }
+.hud-btn:disabled { opacity: 0.4; cursor: default; }
+.hud-btn.small { font-size: 12px; }
+.hud-row { display: flex; gap: 8px; }
+
+.hud-hint { bottom: 24px; left: 24px; font-size: 11px; line-height: 1.7; letter-spacing: 0.1em; opacity: 0.55; text-shadow: 0 0 8px rgba(48,150,255,0.6); pointer-events: none; }
+.hud-hint .key { display: inline-block; padding: 0 4px; border: 1px solid rgba(48,150,255,0.5); border-radius: 3px; margin-right: 4px; font-size: 10px; }
+
+.hud-title { top: 24px; left: 24px; font-size: 13px; letter-spacing: 0.35em; opacity: 0.7; text-shadow: 0 0 10px rgba(48,150,255,0.8); pointer-events: none; }
+.hud-title::after { content: ""; display: block; margin-top: 6px; width: 120px; height: 1px; background: linear-gradient(to right, rgba(48,150,255,0.8), transparent); }
+
+.hud-error { font-size: 11px; letter-spacing: 0.15em; color: #ff5533; text-shadow: 0 0 8px rgba(255,60,30,0.7); }
+
+/* ——— Camera preview panel ——— */
+.camera-panel { position: relative; width: 208px; height: 156px; display: none; border: 1px solid rgba(48,150,255,0.45); border-radius: 4px; overflow: hidden; background: #00060a; box-shadow: 0 0 16px rgba(20,155,255,0.15); }
+.camera-panel.visible { display: block; }
+.camera-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); filter: sepia(1) hue-rotate(-15deg) saturate(2.2) brightness(0.75) contrast(1.15); opacity: 0.85; }
+.camera-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.camera-status { position: absolute; bottom: 0; left: 0; right: 0; padding: 3px 6px; font-size: 10px; letter-spacing: 0.15em; color: #66a6ff; background: rgba(0,6,10,0.65); text-shadow: 0 0 6px rgba(48,150,255,0.8); }
+
+/* ═══════════ JARVIS PANELS (same blue HUD language) ═══════════ */
+.hud-msg {
+  top: 26px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none;
+  max-width: calc(100vw - 680px); min-width: 240px; font-size: 11px; letter-spacing: 0.2em; line-height: 1.6;
+  opacity: 0.6; text-shadow: 0 0 8px rgba(48,150,255,0.6);
+}
+.sys-dot { display: inline-block; width: 7px; height: 7px; margin-right: 10px; border-radius: 50%; background: #3096ff; box-shadow: 0 0 10px #3096ff; vertical-align: 1px; }
+.sys-dot.off { background: #ff5533; box-shadow: 0 0 10px #ff5533; }
+
+.panels { top: 76px; left: 24px; width: 252px; display: flex; flex-direction: column; gap: 8px; }
+.panel {
+  background: rgba(0,12,20,0.55); border: 1px solid rgba(48,150,255,0.35); border-left: 3px solid #3096ff; border-radius: 4px;
+  padding: 7px 10px; font-size: 11px; letter-spacing: 0.08em; color: #3096ff; backdrop-filter: blur(2px);
+  box-shadow: 0 0 12px rgba(20,155,255,0.10) inset; text-shadow: 0 0 6px rgba(48,150,255,0.5);
+}
+.panel-top { display: flex; justify-content: space-between; align-items: center; font-weight: bold; margin-bottom: 3px; }
+.panel-sub { color: rgba(120,186,255,0.65); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 9px; padding: 1px 6px; border-radius: 3px; border: 1px solid; letter-spacing: 0.12em; }
+.badge.ok { color: #66a6ff; border-color: rgba(102,166,255,0.7); background: rgba(0,70,120,0.45); text-shadow: 0 0 6px rgba(48,150,255,0.8); }
+.badge.off { color: #ff5533; border-color: rgba(255,85,51,0.6); background: rgba(80,15,0,0.45); text-shadow: 0 0 6px rgba(255,60,30,0.6); }
+#qrImg { display: none; margin-top: 6px; width: 150px; height: 150px; background: #fff; padding: 4px; border: 1px solid #3096ff; }
+
+.feed { top: 24px; right: 24px; width: 290px; max-height: max(120px, calc(100vh - 540px)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3096ff #000c14; }
+.feed::-webkit-scrollbar { width: 6px; }
+.feed::-webkit-scrollbar-track { background: #000c14; }
+.feed::-webkit-scrollbar-thumb { background: #3096ff; border-radius: 3px; }
+.feed-item { border-top: 1px solid rgba(48,150,255,0.18); padding-top: 5px; margin-top: 5px; font-size: 10px; color: rgba(120,186,255,0.8); line-height: 1.5; }
+.feed-src { color: #66a6ff; font-weight: bold; text-transform: uppercase; }
+
+.explode { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; font-size: 11px; letter-spacing: 0.12em; background: rgba(0,12,20,0.55); border: 1px solid rgba(48,150,255,0.45); border-radius: 4px; text-shadow: 0 0 6px rgba(48,150,255,0.7); }
+.explode input { width: 120px; accent-color: #3096ff; cursor: pointer; }
+
+body.panels-hidden .panels, body.panels-hidden .feed { display: none; }
+
+/* ——— in-app World Monitor ——— */
+.monitor { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; background: #000305; color: #3096ff; font-family: "Courier New", monospace; }
+.monitor.open { display: flex; }
+.monitor-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid rgba(48,150,255,0.45); background: rgba(0,12,20,0.92); box-shadow: 0 0 18px rgba(20,155,255,0.15); }
+.monitor-title { font-size: 12px; letter-spacing: 0.18em; text-shadow: 0 0 10px rgba(48,150,255,0.8); margin-right: 6px; white-space: nowrap; }
+.monitor-tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.monitor .hud-btn { height: 32px; font-size: 11px; min-width: 0; padding: 0 9px; }
+.monitor-status { font-size: 10px; letter-spacing: 0.12em; opacity: 0.75; white-space: nowrap; }
+.monitor-status.warn { color: #ff8844; opacity: 1; }
+.monitor iframe { flex: 1 1 auto; width: 100%; border: 0; background: #0b0b0b; }
+
+
+@media (max-width: 600px) { .hud-hint { display: none; } }
+</style>
+</head>
+<body>
+<div id="orbRoot" class="orb-root"></div>
+<div class="overlay-vignette"></div>
+<div class="overlay-grain"></div>
+<div class="overlay-scanlines"></div>
+
+<div class="hud hud-title"><span class="sys-dot" id="sysDot"></span>J.A.R.V.I.S.</div>
+<div class="hud hud-msg" id="hint"></div>
+
+<div class="hud panels">
+  <div class="panel"><div class="panel-top"><span>PERSONAL GMAIL</span><span class="badge off" id="bGmailP">OFFLINE</span></div><div class="panel-sub" id="sGmailP">—</div></div>
+  <div class="panel"><div class="panel-top"><span>NIRMA GMAIL</span><span class="badge off" id="bGmailU">OFFLINE</span></div><div class="panel-sub" id="sGmailU">—</div></div>
+  <div class="panel"><div class="panel-top"><span>WHATSAPP</span><span class="badge off" id="bWa">OFFLINE</span></div><div class="panel-sub" id="sWa">—</div><img id="qrImg" alt="WhatsApp QR" /></div>
+  <div class="panel"><div class="panel-top"><span>SPOTIFY</span><span class="badge off" id="bSpotify">OFFLINE</span></div><div class="panel-sub" id="sSpotify">—</div></div>
+  <div class="panel"><div class="panel-top"><span>VOICE ENGINE</span><span class="badge off" id="bVoice">OFFLINE</span></div><div class="panel-sub" id="sVoice">—</div></div>
+</div>
+<div class="hud panel feed"><div class="panel-top"><span>LIVE SIGNAL STREAM</span><span id="feedCount">0</span></div><div id="feedList"></div></div>
+
+<div class="monitor" id="monitor" role="dialog" aria-label="World Monitor">
+  <div class="monitor-bar">
+    <span class="monitor-title" id="monTitle">WORLD MONITOR</span>
+    <div class="monitor-tabs" id="monTabs"></div>
+    <span class="monitor-status" id="monStatus"></span>
+    <button type="button" class="hud-btn" id="monWin" title="Show this monitor in its own Jarvis window">POP OUT</button>
+    <button type="button" class="hud-btn" id="monClose" title="Close (Esc)">CLOSE ✕</button>
+  </div>
+  <iframe id="monFrame" title="World Monitor" allow="fullscreen; clipboard-write; geolocation" referrerpolicy="no-referrer"></iframe>
+</div>
+
+<div class="hud hud-hint" id="keys"></div>
+
+<div class="hud hud-controls">
+  <div class="camera-panel" id="camPanel">
+    <video id="cam" muted playsinline class="camera-video"></video>
+    <canvas id="camOverlay" width="208" height="156" class="camera-overlay"></canvas>
+    <div class="camera-status" id="camStatus">SHOW HANDS</div>
+  </div>
+  <div class="hud-error" id="camError" style="display:none"></div>
+  <div class="explode" id="explodeBox" title="Dissect the SolidWorks hologram">DISSECT <input type="range" id="explode" min="0" max="1" step="0.01" value="0" /></div>
+  <div class="hud-row">
+    <button type="button" class="hud-btn small" id="btnOpen">OPEN HOLOGRAM</button>
+    <button type="button" class="hud-btn small" id="btnView" disabled>SHOW MODEL</button>
+  </div>
+  <div class="hud-row">
+    <button type="button" class="hud-btn small" id="btnWorld" title="Show the World Monitor (W)">WORLD MONITOR</button>
+    <button type="button" class="hud-btn small" id="btnFinance" title="Show the Finance Monitor (F)">FINANCE MONITOR</button>
+  </div>
+  <div class="hud-row">
+    <button type="button" class="hud-btn small" id="btnKeep" aria-pressed="false" title="ON: monitors open in their own Jarvis window, where World Monitor stays signed in. OFF: monitors open inside the HUD.">STAY SIGNED IN: OFF</button>
+    <button type="button" class="hud-btn" id="btnCam" aria-pressed="false">GESTURES OFF</button>
+  </div>
+  <div class="hud-row">
+    <button type="button" class="hud-btn" id="btnIn" aria-label="Zoom in">+</button>
+    <button type="button" class="hud-btn" id="btnOut" aria-label="Zoom out">−</button>
+    <button type="button" class="hud-btn" id="btnReset">RESET</button>
+  </div>
+</div>
+
+<!-- Status polling + messages. Plain script so the panels keep working even if the 3D engine cannot load. -->
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+  /* ——— top-centre message line ——— */
+  let defaultHint = 'SAY "OPEN HOLOGRAM" TO LOAD YOUR SOLIDWORKS MODEL';
+  let hintTimer = null;
+  function showHint(text) { $("hint").textContent = text; }
+  window.hudSetDefault = function (text) { defaultHint = text; if (!hintTimer) showHint(defaultHint); };
+  window.hudMsg = function (text, ms) {
+    clearTimeout(hintTimer); hintTimer = null;
+    showHint(text);
+    if (ms > 0) hintTimer = setTimeout(function () { hintTimer = null; showHint(defaultHint); }, ms);
+  };
+  showHint(defaultHint);
+
+  /* ——— hologram export ——— */
+  window.openHologram = async function () {
+    window.hudMsg("EXPORTING FROM SOLIDWORKS…", 0);
+    try {
+      const data = await (await fetch("/api/cad/open", { method: "POST" })).json();
+      window.hudMsg(String(data.message || "").toUpperCase(), 0); // the model loads automatically when the export finishes
+    } catch (e) { window.hudMsg("FAILED: " + e, 6000); }
+  };
+  $("btnOpen").onclick = window.openHologram;
+
+  /* ——— World Monitor: shown inside the HUD (jarvis_core.py decides embed / own window / browser) ——— */
+  const MON_TABS = [["world", "WORLD"], ["finance", "FINANCE"], ["tech", "TECH"], ["commodity", "COMMODITY"], ["energy", "ENERGY"], ["happy", "GOOD NEWS"]];
+  let monSeq = -1, monKey = "", monTimer = null;
+  const monEl = $("monitor"), monFrame = $("monFrame"), monStatus = $("monStatus");
+  MON_TABS.forEach(function (t) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "hud-btn"; b.dataset.v = t[0]; b.textContent = t[1];
+    b.onclick = function () { window.openMonitor(t[0]); };
+    $("monTabs").appendChild(b);
+  });
+  function monSetStatus(text, warn) { monStatus.textContent = text; monStatus.className = "monitor-status" + (warn ? " warn" : ""); }
+  function monHide() {
+    clearTimeout(monTimer);
+    monEl.classList.remove("open");
+    monFrame.src = "about:blank"; monFrame.dataset.url = ""; monKey = "";   // stops anything still playing in the page
+  }
+  function setKeepUi(on) { const b = $("btnKeep"); b.setAttribute("aria-pressed", String(!!on)); b.textContent = "STAY SIGNED IN: " + (on ? "ON" : "OFF"); }
+  $("btnKeep").onclick = async function () {
+    const next = $("btnKeep").getAttribute("aria-pressed") !== "true";
+    try {
+      const d = await (await fetch("/api/monitor-pref?window=" + (next ? 1 : 0), { method: "POST" })).json();
+      window.applyMonitor(d.monitor, true);
+      window.hudMsg(String(d.message || "").toUpperCase(), 7000);
+    } catch (e) { window.hudMsg("FAILED: " + e, 6000); }
+  };
+  window.applyMonitor = function (m, force) {
+    if (!m) return;
+    if (m.prefer_window !== undefined) setKeepUi(m.prefer_window);
+    if (m.seq === monSeq && !force) return;
+    const first = monSeq === -1;
+    monSeq = m.seq;
+    if (first && !force) return;                      // ignore a monitor state left over from before this page loaded
+    if (m.mode === "embed") {
+      monKey = m.key;
+      $("monTitle").textContent = (m.label ? m.name + " — " + m.label : m.name).toUpperCase();
+      Array.prototype.forEach.call($("monTabs").children, function (b) { b.setAttribute("aria-pressed", String(b.dataset.v === m.key)); });
+      monEl.classList.add("open");
+      if (monFrame.dataset.url !== m.url) {
+        monFrame.dataset.url = m.url;
+        monSetStatus("LOADING…", false);
+        clearTimeout(monTimer);
+        monTimer = setTimeout(function () { monSetStatus("NOT LOADING? TRY POP OUT", true); }, m.local ? 90000 : 12000);   // a local dev server compiles on first load
+        monFrame.src = m.url;
+      }
+    } else {
+      monHide();                                      // "window" mode lives in its own Jarvis window, "closed" just hides
+    }
+  };
+  monFrame.addEventListener("load", function () {
+    if (!monFrame.dataset.url) return;
+    clearTimeout(monTimer); monSetStatus("LIVE", false);
+  });
+  window.openMonitor = async function (variant, mode) {
+    window.hudMsg("OPENING " + variant.toUpperCase() + " MONITOR…", 0);
+    try {
+      const d = await (await fetch("/api/monitor/" + encodeURIComponent(variant) + (mode ? "?mode=" + mode : ""), { method: "POST" })).json();
+      window.applyMonitor(d.monitor, true);
+      window.hudMsg(String(d.message || "").toUpperCase(), 5000);
+    } catch (e) { window.hudMsg("FAILED: " + e, 6000); }
+  };
+  window.closeMonitor = async function () {
+    monHide();
+    try { window.applyMonitor((await (await fetch("/api/monitor/close", { method: "POST" })).json()).monitor, true); } catch (e) { /* already hidden */ }
+  };
+  $("btnWorld").onclick = function () { window.openMonitor("world"); };
+  $("btnFinance").onclick = function () { window.openMonitor("finance"); };
+  $("monWin").onclick = function () { window.openMonitor(monKey || "world", "window"); };
+  $("monClose").onclick = function () { window.closeMonitor(); };
+  addEventListener("keydown", function (e) { if (e.key === "Escape" && monEl.classList.contains("open")) window.closeMonitor(); });
+  // voice commands ("open the finance monitor", "close the monitor") change the state on the server; follow it here
+  setInterval(async function () {
+    try { window.applyMonitor((await (await fetch("/api/cad/state")).json()).monitor, false); } catch (e) { /* backend busy */ }
+  }, 500);
+
+  /* ——— connection panels + live feed ——— */
+  function setBadge(el, ok) { el.className = "badge " + (ok ? "ok" : "off"); el.textContent = ok ? "ONLINE" : "OFFLINE"; }
+  function setSub(el, text) { el.textContent = text; el.title = text; }
+
+  async function refreshHUD() {
+    try {
+      const [st, ev] = await Promise.all([fetch("/api/status").then((r) => r.json()), fetch("/api/stream").then((r) => r.json())]);
+      $("sysDot").className = "sys-dot";
+      const gp = st.gmail_personal, gu = st.gmail_university, wa = st.whatsapp, sp = st.spotify;
+      setBadge($("bGmailP"), gp.connected); setSub($("sGmailP"), gp.error || gp.email);
+      setBadge($("bGmailU"), gu.connected); setSub($("sGmailU"), gu.error || gu.email);
+      setBadge($("bWa"), wa.connected); setSub($("sWa"), wa.error || ("Connected" + (wa.last_event ? " • " + wa.last_event : "")));
+      $("qrImg").style.display = wa.qr ? "block" : "none"; if (wa.qr) $("qrImg").src = wa.qr;
+      setBadge($("bSpotify"), sp.connected); setSub($("sSpotify"), sp.last_track || sp.error || "Ready");
+      setBadge($("bVoice"), st.voice_connected); setSub($("sVoice"), st.voice_connected ? st.voice_model : (st.voice_last_error || "Connecting…"));
+      const evs = ev.events || [];
+      $("feedCount").textContent = evs.length;
+      $("feedList").innerHTML = evs.length
+        ? evs.slice(0, 8).map((e) => '<div class="feed-item"><span class="feed-src">' + esc(e.source) + "</span> • " + esc(e.title) + "<br>" + esc(e.detail) + "</div>").join("")
+        : '<div class="panel-sub">No events yet.</div>';
+    } catch (e) { $("sysDot").className = "sys-dot off"; }
+  }
+  refreshHUD();
+  setInterval(refreshHUD, 2500);
+})();
+</script>
+
+<script type="module">
+/* ═══════════ Ultron orb scene (ported) ═══════════ */
+// Port of Ultron's orbScene.ts (plain JS, no build step).
+// Visuals are unchanged. Additions for Jarvis: frame hooks, an orb/model blend (so the
+// SolidWorks hologram can take the orb's place) and optional auto-rotate.
+function createOrbScene(container, deps) {
+  const { THREE, OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass } = deps;
+
+  const HOME_POSITION = new THREE.Vector3(0, 0.5, 5.5);
+  const MIN_DISTANCE = 0.6;
+  const MAX_DISTANCE = 40;
+
+  const width = container.clientWidth || window.innerWidth;
+  const height = container.clientHeight || window.innerHeight;
+
+  // ——— SCENE ———
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, width / height, 0.1, 500);
+  camera.position.copy(HOME_POSITION);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(width, height);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.8;
+  container.appendChild(renderer.domElement);
+
+  // ——— POST PROCESSING ———
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(width, height),
+    1.8, // strength
+    0.4, // radius
+    0.2, // threshold
+  );
+  composer.addPass(bloom);
+
+  // Chromatic aberration + color grade shader
+  const chromaticShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      uTime: { value: 0 },
+      uIntensity: { value: 0.003 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uTime;
+      uniform float uIntensity;
+      varying vec2 vUv;
+      void main() {
+        vec2 dir = vUv - vec2(0.5);
+        float d = length(dir);
+        float offset = uIntensity * d;
+        // Slight flicker
+        float flicker = 1.0 + 0.02 * sin(uTime * 30.0) * sin(uTime * 7.3);
+        vec4 cr = texture2D(tDiffuse, vUv + dir * offset);
+        vec4 cg = texture2D(tDiffuse, vUv);
+        vec4 cb = texture2D(tDiffuse, vUv - dir * offset * 0.5);
+        gl_FragColor = vec4(cr.r * 0.6, cg.g * 1.05, cb.b, 1.0) * flicker;
+        // Push towards blue tone
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.55, 0.85, 1.15), 0.3);
+      }
+    `,
+  };
+  const chromaticPass = new ShaderPass(chromaticShader);
+  composer.addPass(chromaticPass);
+
+  // Controls
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.04;
+  controls.minDistance = MIN_DISTANCE;
+  controls.maxDistance = MAX_DISTANCE;
+  controls.zoomSpeed = 1.4;
+  controls.enablePan = false;
+  controls.autoRotate = false;
+  controls.autoRotateSpeed = 1.2;
+
+  // ——— COLORS ———
+  const C_BRIGHT = 0x3096ff;
+  const C_MID = 0x0078dd;
+  const C_DIM = 0x004f88;
+  const C_FAINT = 0x002955;
+  const C_HOT = 0x66a6ff;
+
+  // ——— ORB ROOT ———
+  // orbGroup holds everything. coreGroup (shells, core, text, scan rings) is what fades away
+  // when a SolidWorks model is shown; debris and dust stay as ambient atmosphere.
+  const orbGroup = new THREE.Group();
+  scene.add(orbGroup);
+  const coreGroup = new THREE.Group();
+  orbGroup.add(coreGroup);
+
+  // ——— MATERIAL HELPERS ———
+  function lineMat(color, opacity = 1) {
+    return new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+  }
+
+  // ——— UTILITY: Create ring at latitude ———
+  function latRing(radius, lat, segs = 120) {
+    const r = radius * Math.cos(lat);
+    const y = radius * Math.sin(lat);
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push(new THREE.Vector3(r * Math.cos(a), y, r * Math.sin(a)));
+    }
+    return new THREE.BufferGeometry().setFromPoints(pts);
+  }
+
+  // ——— UTILITY: Create meridian ———
+  function meridian(radius, lon, segs = 120) {
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const lat = (i / segs) * Math.PI - Math.PI / 2;
+      pts.push(
+        new THREE.Vector3(
+          radius * Math.cos(lat) * Math.cos(lon),
+          radius * Math.sin(lat),
+          radius * Math.cos(lat) * Math.sin(lon),
+        ),
+      );
+    }
+    return new THREE.BufferGeometry().setFromPoints(pts);
+  }
+
+  // ═══════════════════════════════════════════════
+  // LAYER 1: OUTER SHELL — dense wireframe grid
+  // ═══════════════════════════════════════════════
+  const outerShell = new THREE.Group();
+  const R1 = 2.0;
+
+  // Dense latitude rings (30+)
+  for (let i = -15; i <= 15; i++) {
+    const lat = (i / 15) * (Math.PI / 2) * 0.95;
+    const opacity = i % 3 === 0 ? 0.5 : 0.12;
+    const color = i % 3 === 0 ? C_MID : C_FAINT;
+    outerShell.add(new THREE.Line(latRing(R1, lat), lineMat(color, opacity)));
+  }
+
+  // Dense meridians (24)
+  for (let i = 0; i < 24; i++) {
+    const lon = (i / 24) * Math.PI * 2;
+    const isMajor = i % 6 === 0;
+    outerShell.add(
+      new THREE.Line(
+        meridian(R1, lon),
+        lineMat(isMajor ? C_MID : C_FAINT, isMajor ? 0.6 : 0.1),
+      ),
+    );
+  }
+
+  // 4 bright cross meridians (the "plus" shape) — wide bands
+  const CROSS_LINES = 18;
+  const CROSS_SPREAD = 0.25; // radians total width
+  for (let i = 0; i < 4; i++) {
+    const lon = (i / 4) * Math.PI * 2;
+    for (let j = 0; j < CROSS_LINES; j++) {
+      const t = (j / (CROSS_LINES - 1)) * 2 - 1; // -1 to 1
+      const offset = (t * CROSS_SPREAD) / 2;
+      const falloff = 1 - Math.abs(t) * 0.7; // brighter at center, dimmer at edges
+      const opacity = 0.85 * falloff;
+      const color = Math.abs(t) < 0.3 ? C_BRIGHT : C_MID;
+      outerShell.add(
+        new THREE.Line(meridian(R1, lon + offset, 200), lineMat(color, opacity)),
+      );
+    }
+  }
+
+  // Bright equator band — wide
+  const EQ_LINES = 20;
+  const EQ_SPREAD = 0.35;
+  for (let j = 0; j < EQ_LINES; j++) {
+    const t = (j / (EQ_LINES - 1)) * 2 - 1;
+    const offset = (t * EQ_SPREAD) / 2;
+    const falloff = 1 - Math.abs(t) * 0.65;
+    const opacity = 0.8 * falloff;
+    const color = Math.abs(t) < 0.3 ? C_BRIGHT : C_MID;
+    outerShell.add(
+      new THREE.Line(latRing(R1, offset, 200), lineMat(color, opacity)),
+    );
+  }
+
+  coreGroup.add(outerShell);
+
+  // ═══════════════════════════════════════════════
+  // LAYER 2: GRID PANELS on the sphere surface
+  // ═══════════════════════════════════════════════
+  const panelGroup = new THREE.Group();
+
+  function createSpherePanel(latCenter, lonCenter, latSpan, lonSpan, radius, divisions = 4) {
+    const group = new THREE.Group();
+    const mat = lineMat(C_DIM, 0.25);
+
+    // horizontal lines
+    for (let i = 0; i <= divisions; i++) {
+      const lat = latCenter - latSpan / 2 + (i / divisions) * latSpan;
+      const pts = [];
+      for (let j = 0; j <= divisions * 4; j++) {
+        const lon = lonCenter - lonSpan / 2 + (j / (divisions * 4)) * lonSpan;
+        pts.push(
+          new THREE.Vector3(
+            radius * Math.cos(lat) * Math.cos(lon),
+            radius * Math.sin(lat),
+            radius * Math.cos(lat) * Math.sin(lon),
+          ),
+        );
+      }
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+    }
+
+    // vertical lines
+    for (let j = 0; j <= divisions; j++) {
+      const lon = lonCenter - lonSpan / 2 + (j / divisions) * lonSpan;
+      const pts = [];
+      for (let i = 0; i <= divisions * 4; i++) {
+        const lat = latCenter - latSpan / 2 + (i / (divisions * 4)) * latSpan;
+        pts.push(
+          new THREE.Vector3(
+            radius * Math.cos(lat) * Math.cos(lon),
+            radius * Math.sin(lat),
+            radius * Math.cos(lat) * Math.sin(lon),
+          ),
+        );
+      }
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+    }
+
+    return group;
+  }
+
+  // Scatter panels across the sphere
+  for (let i = 0; i < 30; i++) {
+    const lat = (Math.random() - 0.5) * Math.PI * 0.8;
+    const lon = Math.random() * Math.PI * 2;
+    const size = 0.15 + Math.random() * 0.25;
+    const panel = createSpherePanel(lat, lon, size, size, R1 + 0.01, 3 + Math.floor(Math.random() * 3));
+    panelGroup.add(panel);
+  }
+  coreGroup.add(panelGroup);
+
+  // ═══════════════════════════════════════════════
+  // LAYER 3: SECONDARY SHELL — offset, partial arcs
+  // ═══════════════════════════════════════════════
+  const shell2 = new THREE.Group();
+  const R2 = 2.12;
+
+  // Partial arcs at random latitudes
+  for (let i = 0; i < 16; i++) {
+    const lat = (Math.random() - 0.5) * Math.PI * 0.85;
+    const startLon = Math.random() * Math.PI * 2;
+    const arcLen = 0.3 + Math.random() * 1.2;
+    const pts = [];
+    const segs = 60;
+    const r = R2 * Math.cos(lat);
+    const y = R2 * Math.sin(lat);
+    for (let j = 0; j <= segs; j++) {
+      const a = startLon + (j / segs) * arcLen;
+      pts.push(new THREE.Vector3(r * Math.cos(a), y, r * Math.sin(a)));
+    }
+    shell2.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        lineMat(C_MID, 0.2 + Math.random() * 0.3),
+      ),
+    );
+  }
+
+  // Partial meridian arcs
+  for (let i = 0; i < 12; i++) {
+    const lon = Math.random() * Math.PI * 2;
+    const startLat = (Math.random() - 0.5) * Math.PI * 0.8;
+    const arcLen = 0.3 + Math.random() * 0.8;
+    const pts = [];
+    const segs = 40;
+    for (let j = 0; j <= segs; j++) {
+      const lat = startLat + (j / segs) * arcLen;
+      pts.push(
+        new THREE.Vector3(
+          R2 * Math.cos(lat) * Math.cos(lon),
+          R2 * Math.sin(lat),
+          R2 * Math.cos(lat) * Math.sin(lon),
+        ),
+      );
+    }
+    shell2.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        lineMat(C_DIM, 0.15 + Math.random() * 0.2),
+      ),
+    );
+  }
+  coreGroup.add(shell2);
+
+  // ═══════════════════════════════════════════════
+  // LAYER 4: INNER CORE — spiral geodesic
+  // ═══════════════════════════════════════════════
+  const innerCore = new THREE.Group();
+  const R3 = 0.9;
+
+  // Dense spirals
+  for (let s = 0; s < 8; s++) {
+    const pts = [];
+    const turns = 3 + Math.random() * 2;
+    const segs = 300;
+    const phase = (s / 8) * Math.PI * 2;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const lat = t * Math.PI - Math.PI / 2;
+      const lon = t * turns * Math.PI * 2 + phase;
+      pts.push(
+        new THREE.Vector3(
+          R3 * Math.cos(lat) * Math.cos(lon),
+          R3 * Math.sin(lat),
+          R3 * Math.cos(lat) * Math.sin(lon),
+        ),
+      );
+    }
+    innerCore.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        lineMat(C_BRIGHT, 0.3 + Math.random() * 0.2),
+      ),
+    );
+  }
+
+  // Inner latitude rings
+  for (let i = -6; i <= 6; i++) {
+    const lat = (i / 6) * (Math.PI / 2) * 0.9;
+    innerCore.add(new THREE.Line(latRing(R3, lat, 80), lineMat(C_DIM, 0.2)));
+  }
+
+  // Inner meridians
+  for (let i = 0; i < 12; i++) {
+    const lon = (i / 12) * Math.PI * 2;
+    innerCore.add(new THREE.Line(meridian(R3, lon, 80), lineMat(C_DIM, 0.15)));
+  }
+
+  coreGroup.add(innerCore);
+
+  // ═══════════════════════════════════════════════
+  // LAYER 5: INNERMOST CORE — bright hot center
+  // ═══════════════════════════════════════════════
+  const coreR = 0.25;
+
+  // Icosahedron wireframe core
+  const icoGeo = new THREE.IcosahedronGeometry(coreR, 1);
+  const icoEdges = new THREE.EdgesGeometry(icoGeo);
+  const icoWireMat = lineMat(C_HOT, 0.9);
+  const icoWire = new THREE.LineSegments(icoEdges, icoWireMat);
+  coreGroup.add(icoWire);
+
+  // Glowing center sphere — subtle, see-through
+  const coreSphereMat = new THREE.MeshBasicMaterial({
+    color: C_HOT,
+    transparent: true,
+    opacity: 0.15,
+    blending: THREE.AdditiveBlending,
+  });
+  const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 16), coreSphereMat);
+  coreGroup.add(coreSphere);
+
+  // Larger faint glow — very subtle
+  const glowSphereMat = new THREE.MeshBasicMaterial({
+    color: C_MID,
+    transparent: true,
+    opacity: 0.04,
+    blending: THREE.AdditiveBlending,
+  });
+  const glowSphere = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 16), glowSphereMat);
+  coreGroup.add(glowSphere);
+
+  // ═══════════════════════════════════════════════
+  // CODE TEXT — tiny, dense, scattered
+  // ═══════════════════════════════════════════════
+  const codeSnippets = [
+    "sys.init()", "0xFF3A", "malloc()", ">> SCAN", "void*", "ACK",
+    "SYNC OK", "ptr_ref", "exec()", "hash256", "::bind", "core.0",
+    "01101001", "10110100", ">>> RDY", "HEAP 4K", "TCP/SYN",
+    "mutex.lk", "IRQ 0x7", "DMA xfer", "REG EAX", "FAULT 0",
+    "kernel.d", "pipe |>", "chmod +x", "fork()", "SIGTERM",
+    "eth0: UP", "AES-256", "RSA 4096", "TLS 1.3", "HTTP/2",
+    "latency", "200 OK", "PATCH /", "fn main", "use std",
+    "impl Orb", "async {}", "spawn()", "arc::new", ".unwrap",
+  ];
+
+  // The original made one canvas + texture per sprite (1700 of them). Here each snippet is
+  // rendered in 6 brightness/colour variants and the materials are shared: same look, far less GPU memory.
+  const spriteMatCache = new Map();
+  function spriteMaterial(text) {
+    const v = Math.floor(Math.random() * 6);
+    const key = text + "|" + v;
+    let m = spriteMatCache.get(key);
+    if (!m) {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 32;
+      const ctx = c.getContext("2d");
+      ctx.font = "bold 14px Courier New";
+      const alpha = 0.35 + (v / 5) * 0.55;
+      ctx.fillStyle = `rgba(${20 + ((v * 29) % 30)}, ${130 + ((v * 53) % 80)}, 255, ${alpha})`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, 128, 16);
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      m = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      spriteMatCache.set(key, m);
+    }
+    return m;
+  }
+
+  function makeTextSprite(text, size = 0.08) {
+    const s = new THREE.Sprite(spriteMaterial(text));
+    s.scale.set(size * 5, size * 0.7, 1);
+    return s;
+  }
+
+  function scatterText(count, sizeFn, rFn, speedScale) {
+    const group = new THREE.Group();
+    for (let i = 0; i < count; i++) {
+      const sp = makeTextSprite(codeSnippets[Math.floor(Math.random() * codeSnippets.length)], sizeFn());
+      const phi = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      const r = rFn();
+      sp.position.set(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi),
+        r * Math.sin(phi) * Math.sin(theta),
+      );
+      sp.userData = {
+        phi,
+        theta,
+        r,
+        speed: (speedScale[0] + Math.random() * speedScale[1]) * (Math.random() > 0.5 ? 1 : -1),
+      };
+      group.add(sp);
+    }
+    return group;
+  }
+
+  // On outer sphere — dense text coverage
+  const textOuter = scatterText(
+    1200,
+    () => 0.04 + Math.random() * 0.04,
+    () => R1 + 0.03 + Math.random() * 0.08,
+    [0.0002, 0.0008],
+  );
+  coreGroup.add(textOuter);
+
+  // On inner core — more text
+  const textInner = scatterText(100, () => 0.03 + Math.random() * 0.03, () => R3 + 0.02, [0.0005, 0.001]);
+  coreGroup.add(textInner);
+
+  // Floating ambient text between shells
+  const textAmbient = scatterText(
+    400,
+    () => 0.03,
+    () => R3 + 0.2 + Math.random() * (R1 - R3 - 0.3),
+    [0.0003, 0.0006],
+  );
+  coreGroup.add(textAmbient);
+
+  // ═══════════════════════════════════════════════
+  // ORBITING DEBRIS / ROCKS
+  // ═══════════════════════════════════════════════
+  const debrisGeos = [
+    new THREE.IcosahedronGeometry(0.012, 0),
+    new THREE.IcosahedronGeometry(0.02, 0),
+    new THREE.IcosahedronGeometry(0.03, 1),
+    new THREE.IcosahedronGeometry(0.008, 0),
+    new THREE.TetrahedronGeometry(0.015, 0),
+    new THREE.OctahedronGeometry(0.018, 0),
+  ];
+  const debris = [];
+  for (let i = 0; i < 250; i++) {
+    const geo = debrisGeos[Math.floor(Math.random() * debrisGeos.length)];
+    const mat = new THREE.MeshBasicMaterial({
+      color: Math.random() > 0.7 ? C_BRIGHT : C_MID,
+      transparent: true,
+      opacity: 0.3 + Math.random() * 0.6,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    const orbitR = 1.2 + Math.random() * 4.0;
+    const speed = (0.08 + Math.random() * 0.6) * (Math.random() > 0.5 ? 1 : -1);
+    const tiltX = (Math.random() - 0.5) * Math.PI * 0.9;
+    const tiltZ = (Math.random() - 0.5) * Math.PI * 0.5;
+    const phase = Math.random() * Math.PI * 2;
+    mesh.userData = { orbitR, speed, tiltX, tiltZ, phase };
+    debris.push(mesh);
+    orbGroup.add(mesh);
+
+    // ~15% get a faint trailing line
+    if (Math.random() > 0.85) {
+      const trailPts = [];
+      for (let j = 0; j <= 15; j++) {
+        const a = -(j / 15) * 0.3;
+        trailPts.push(
+          new THREE.Vector3(
+            orbitR * Math.cos(a + phase),
+            orbitR * 0.08 * Math.sin(a * 3),
+            orbitR * Math.sin(a + phase),
+          ),
+        );
+      }
+      const trail = new THREE.Line(new THREE.BufferGeometry().setFromPoints(trailPts), lineMat(C_FAINT, 0.08));
+      mesh.add(trail);
+    }
+  }
+
+  // ═══════════════════════════════════════════════
+  // DUST PARTICLES — lots of them
+  // ═══════════════════════════════════════════════
+  const dustCount = 2000;
+  const dustPos = new Float32Array(dustCount * 3);
+
+  for (let i = 0; i < dustCount; i++) {
+    // Concentrate near the sphere, sparse further out
+    const rr = 0.5 + Math.pow(Math.random(), 0.6) * 7;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    dustPos[i * 3] = rr * Math.sin(phi) * Math.cos(theta);
+    dustPos[i * 3 + 1] = rr * Math.cos(phi);
+    dustPos[i * 3 + 2] = rr * Math.sin(phi) * Math.sin(theta);
+  }
+
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute("position", new THREE.Float32BufferAttribute(dustPos, 3));
+
+  // Soft dot texture
+  const dotC = document.createElement("canvas");
+  dotC.width = dotC.height = 64;
+  const dCtx = dotC.getContext("2d");
+  const g = dCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(48,150,255,1)");
+  g.addColorStop(0.2, "rgba(20,175,255,0.6)");
+  g.addColorStop(0.5, "rgba(0,137,200,0.15)");
+  g.addColorStop(1, "rgba(0,68,100,0)");
+  dCtx.fillStyle = g;
+  dCtx.fillRect(0, 0, 64, 64);
+
+  const dustMat = new THREE.PointsMaterial({
+    map: new THREE.CanvasTexture(dotC),
+    size: 0.04,
+    transparent: true,
+    opacity: 0.5,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    sizeAttenuation: true,
+    color: C_BRIGHT,
+  });
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  orbGroup.add(dustPoints);
+
+  // ═══════════════════════════════════════════════
+  // SCANNING RINGS
+  // ═══════════════════════════════════════════════
+  function makeScanRing(radius, thickness = 0.015) {
+    const geo = new THREE.RingGeometry(radius - thickness, radius + thickness, 120);
+    const mat = new THREE.MeshBasicMaterial({
+      color: C_BRIGHT,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = Math.PI / 2;
+    return mesh;
+  }
+
+  const scanRing1 = makeScanRing(R1, 0.01);
+  const scanRing2 = makeScanRing(R1 * 0.7, 0.008);
+  coreGroup.add(scanRing1, scanRing2);
+
+  // ═══════════════════════════════════════════════
+  // HEXAGONAL NODES — small tech details
+  // ═══════════════════════════════════════════════
+  for (let i = 0; i < 15; i++) {
+    const phi = Math.acos(2 * Math.random() - 1);
+    const theta = Math.random() * Math.PI * 2;
+    const r = R1 + 0.02;
+    const hexGeo = new THREE.CircleGeometry(0.03 + Math.random() * 0.02, 6);
+    const hexEdges = new THREE.EdgesGeometry(hexGeo);
+    const hex = new THREE.LineSegments(hexEdges, lineMat(C_MID, 0.5));
+    hex.position.set(
+      r * Math.sin(phi) * Math.cos(theta),
+      r * Math.cos(phi),
+      r * Math.sin(phi) * Math.sin(theta),
+    );
+    hex.lookAt(0, 0, 0);
+    outerShell.add(hex);
+  }
+
+  // ═══════════════════════════════════════════════
+  // GESTURE / PROGRAMMATIC CAMERA CONTROL
+  // ═══════════════════════════════════════════════
+  const sphericalScratch = new THREE.Spherical();
+  const offsetScratch = new THREE.Vector3();
+
+  function rotateBy(deltaTheta, deltaPhi) {
+    offsetScratch.copy(camera.position).sub(controls.target);
+    sphericalScratch.setFromVector3(offsetScratch);
+    sphericalScratch.theta -= deltaTheta;
+    sphericalScratch.phi = THREE.MathUtils.clamp(sphericalScratch.phi - deltaPhi, 0.05, Math.PI - 0.05);
+    sphericalScratch.makeSafe();
+    offsetScratch.setFromSpherical(sphericalScratch);
+    camera.position.copy(controls.target).add(offsetScratch);
+    camera.lookAt(controls.target);
+  }
+
+  function zoomBy(factor) {
+    offsetScratch.copy(camera.position).sub(controls.target);
+    const dist = THREE.MathUtils.clamp(offsetScratch.length() * factor, MIN_DISTANCE, MAX_DISTANCE);
+    offsetScratch.setLength(dist);
+    camera.position.copy(controls.target).add(offsetScratch);
+  }
+
+  function resetView() {
+    camera.position.copy(HOME_POSITION);
+    controls.target.set(0, 0, 0);
+    camera.lookAt(controls.target);
+    controls.update();
+  }
+
+  // ═══════════════════════════════════════════════
+  // ORB <-> MODEL BLEND (Jarvis addition)
+  // 0 = full orb, 1 = orb core gone (SolidWorks hologram takes its place)
+  // ═══════════════════════════════════════════════
+  function setOrbBlend(b) {
+    const k = Math.max(0.001, 1 - b);
+    coreGroup.scale.setScalar(k);
+    coreGroup.visible = b < 0.995;
+  }
+
+  // ═══════════════════════════════════════════════
+  // ANIMATION
+  // ═══════════════════════════════════════════════
+  const clock = new THREE.Clock();
+  const hooks = [];
+  let flickerTimer = 0;
+  let rafId = 0;
+  let disposed = false;
+  const driftGroups = [
+    [textOuter, 1],
+    [textInner, 2],
+    [textAmbient, 1.2],
+  ];
+
+  function animate() {
+    if (disposed) return;
+    rafId = requestAnimationFrame(animate);
+    const dt = Math.min(0.05, clock.getDelta());
+    const t = clock.elapsedTime;
+
+    if (coreGroup.visible) {
+      // Outer shell rotation
+      outerShell.rotation.y += 0.0015;
+      outerShell.rotation.x = Math.sin(t * 0.08) * 0.05;
+
+      // Panel group follows shell but with slight offset
+      panelGroup.rotation.y += 0.0018;
+      panelGroup.rotation.x = Math.sin(t * 0.08 + 0.5) * 0.04;
+
+      // Secondary shell counter-rotates slowly
+      shell2.rotation.y -= 0.001;
+      shell2.rotation.z = Math.sin(t * 0.12) * 0.03;
+
+      // Inner core — opposite, faster
+      innerCore.rotation.y -= 0.005;
+      innerCore.rotation.z += 0.002;
+      innerCore.rotation.x = Math.cos(t * 0.1) * 0.08;
+
+      // Innermost wireframe
+      icoWire.rotation.x += 0.008;
+      icoWire.rotation.y += 0.012;
+
+      // Core pulse — dramatic surges but mostly transparent
+      const wave1 = Math.sin(t * 1.2);
+      const wave3 = Math.pow(Math.max(0, Math.sin(t * 0.4)), 5); // rare big surge
+      const wave4 = Math.pow(Math.max(0, Math.sin(t * 0.7 + 2)), 8); // mega surge
+      const fadeOut = Math.pow(Math.max(0, Math.sin(t * 0.25)), 3); // periodic full transparency
+      const surge = wave3 * 1.5 + wave4 * 2.0;
+      const coreScale = 1 + surge + Math.sin(t * 5) * 0.05;
+      coreSphere.scale.setScalar(coreScale);
+      // Opacity: mostly very low (0-0.15), sometimes fully transparent, brief bright on surge
+      const coreOpacity = Math.max(0, (0.08 + wave1 * 0.05 + surge * 0.2) * (1 - fadeOut * 0.95));
+      coreSphereMat.opacity = Math.min(0.6, coreOpacity);
+      glowSphere.scale.setScalar(1 + surge * 0.8);
+      glowSphereMat.opacity = Math.max(0, (0.03 + surge * 0.08) * (1 - fadeOut * 0.9));
+      // Icosahedron wireframe stays visible even when glow fades
+      icoWire.scale.setScalar(1 + surge * 0.6);
+      icoWireMat.opacity = Math.min(1, 0.5 + surge * 0.4);
+
+      // Text drift
+      for (const [group, mult] of driftGroups) {
+        group.children.forEach((sp) => {
+          const u = sp.userData;
+          u.theta += u.speed * mult;
+          sp.position.set(
+            u.r * Math.sin(u.phi) * Math.cos(u.theta),
+            u.r * Math.cos(u.phi),
+            u.r * Math.sin(u.phi) * Math.sin(u.theta),
+          );
+        });
+      }
+
+      // Scan rings sweeping
+      const scanY1 = Math.sin(t * 0.4) * R1;
+      scanRing1.position.y = scanY1;
+      const scanS1 = Math.sqrt(Math.max(0, R1 * R1 - scanY1 * scanY1)) / R1;
+      scanRing1.scale.set(scanS1, scanS1, 1);
+      scanRing1.material.opacity = 0.2 * scanS1;
+
+      const scanY2 = Math.sin(t * 0.6 + 2) * R3;
+      scanRing2.position.y = scanY2;
+      const scanS2 = Math.sqrt(Math.max(0, R3 * R3 - scanY2 * scanY2)) / R3;
+      scanRing2.scale.set(scanS2, scanS2, 1);
+      scanRing2.material.opacity = 0.15 * scanS2;
+
+      // Random flicker on some panels
+      flickerTimer += 0.016;
+      if (flickerTimer > 0.1) {
+        flickerTimer = 0;
+        panelGroup.children.forEach((p) => {
+          if (Math.random() > 0.95) {
+            p.visible = !p.visible;
+          }
+        });
+      }
+    }
+
+    // Debris orbits
+    debris.forEach((d) => {
+      const u = d.userData;
+      const a = t * u.speed + u.phase;
+      d.position.set(
+        u.orbitR * Math.cos(a) * Math.cos(u.tiltX),
+        u.orbitR * Math.sin(u.tiltX) * Math.sin(a * 0.8) + Math.sin(a * 0.3 + u.tiltZ) * 0.2,
+        u.orbitR * Math.sin(a) * Math.cos(u.tiltZ),
+      );
+      d.rotation.x += 0.015;
+      d.rotation.z += 0.01;
+    });
+
+    // Dust rotation
+    dustPoints.rotation.y += 0.0002;
+
+    // Bloom pulse
+    bloom.strength = 1.6 + Math.sin(t * 0.8) * 0.3;
+
+    // Update chromatic aberration time
+    chromaticPass.uniforms.uTime.value = t;
+
+    for (const h of hooks) h(t, dt);
+
+    controls.update();
+    composer.render();
+  }
+
+  animate();
+
+  // ——— RESIZE ———
+  function onResize() {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+  }
+  window.addEventListener("resize", onResize);
+
+  // ——— CLEANUP ———
+  function dispose() {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    window.removeEventListener("resize", onResize);
+    controls.dispose();
+    scene.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        if (mat.map) mat.map.dispose();
+        mat.dispose();
+      }
+    });
+    composer.dispose();
+    renderer.dispose();
+    renderer.domElement.remove();
+  }
+
+  return {
+    rotateBy,
+    zoomBy,
+    zoomIn: () => zoomBy(0.65),
+    zoomOut: () => zoomBy(1.55),
+    resetView,
+    dispose,
+    // Jarvis additions
+    scene,
+    camera,
+    renderer,
+    controls,
+    addFrameHook: (fn) => hooks.push(fn),
+    setOrbBlend,
+    setAutoRotate: (on) => { controls.autoRotate = !!on; },
+  };
+}
+
+
+/* ═══════════ Ultron hand tracker (ported) + Jarvis dissect gesture ═══════════ */
+// Port of Ultron's handTracker.ts. Pinch logic is unchanged:
+//   one pinched hand + move  -> spin
+//   two pinched hands, spread / close -> zoom
+// Jarvis addition: two OPEN hands moving apart -> "dissect" (explode) the SolidWorks hologram,
+// only active while a model is on screen (canDissect()).
+
+// Same MediaPipe build and local model file Jarvis already used
+const VISION_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MODEL_URL = "/hand_landmarker.task";
+
+// Landmark indices (MediaPipe hand model)
+const WRIST = 0;
+const THUMB_TIP = 4;
+const INDEX_TIP = 8;
+const MIDDLE_MCP = 9;
+const FINGERS = [[8, 6], [12, 10], [16, 14], [20, 18]]; // [tip, pip]
+
+// Pinch hysteresis: thumb–index distance relative to hand size
+const PINCH_ON = 0.32;
+const PINCH_OFF = 0.45;
+
+// How strongly hand movement rotates the orb (radians per normalized unit)
+const ROTATE_SPEED = 5.0;
+// Smoothing factor for grab-point tracking (0..1, higher = snappier)
+const SMOOTHING = 0.4;
+
+class HandTracker {
+  /**
+   * callbacks: { onRotate(dTheta, dPhi), onZoom(factor), onExplode(0..1), onStatus({hands, mode, pct}),
+   *              canDissect() -> bool }
+   */
+  constructor(video, overlay, callbacks) {
+    this.video = video;
+    this.overlay = overlay;
+    this.callbacks = callbacks;
+    this.landmarker = null;
+    this.stream = null;
+    this.rafId = 0;
+    this.running = false;
+    this.lastVideoTime = -1;
+
+    // keyed by handedness label so state survives re-ordering between frames
+    this.handStates = new Map();
+    this.prevMode = "idle";
+    this.prevSpinGrab = null;
+    this.prevZoomDist = null;
+    this.lastStatus = { hands: 0, mode: "idle", pct: 0 };
+    this.loop = this.loop.bind(this);
+  }
+
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: "user" },
+      audio: false,
+    });
+    this.video.srcObject = this.stream;
+    await this.video.play();
+
+    const { FilesetResolver, HandLandmarker } = await import(`${VISION_BASE}/vision_bundle.mjs`);
+    const fileset = await FilesetResolver.forVisionTasks(`${VISION_BASE}/wasm`);
+    const options = {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
+      runningMode: "VIDEO",
+      numHands: 2,
+      minHandDetectionConfidence: 0.6,
+      minHandPresenceConfidence: 0.6,
+      minTrackingConfidence: 0.6,
+    };
+    try {
+      this.landmarker = await HandLandmarker.createFromOptions(fileset, options);
+    } catch {
+      // Some browsers/GPUs reject the GPU delegate — fall back to CPU
+      this.landmarker = await HandLandmarker.createFromOptions(fileset, {
+        ...options,
+        baseOptions: { ...options.baseOptions, delegate: "CPU" },
+      });
+    }
+
+    this.running = true;
+    this.loop();
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.rafId);
+    try { this.landmarker && this.landmarker.close(); } catch { /* ignore */ }
+    this.landmarker = null;
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.video.srcObject = null;
+    this.handStates.clear();
+    this.prevMode = "idle";
+    this.prevSpinGrab = null;
+    this.prevZoomDist = null;
+    const ctx = this.overlay.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    this.emitStatus({ hands: 0, mode: "idle", pct: 0 });
+  }
+
+  loop() {
+    if (!this.running) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    if (!this.landmarker || this.video.readyState < 2) return;
+    if (this.video.currentTime === this.lastVideoTime) return;
+    this.lastVideoTime = this.video.currentTime;
+
+    const result = this.landmarker.detectForVideo(this.video, performance.now());
+    this.processHands(
+      result.landmarks,
+      result.handedness.map((h) => (h[0] && h[0].categoryName) || "?"),
+    );
+    this.drawOverlay(result.landmarks);
+  }
+
+  processHands(landmarks, labels) {
+    const pinchedGrabs = [];
+    const openPalms = [];
+    const seen = new Set();
+
+    landmarks.forEach((lm, i) => {
+      const label = labels[i];
+      seen.add(label);
+
+      const handScale = dist2d(lm[WRIST], lm[MIDDLE_MCP]);
+      if (handScale < 1e-6) return;
+      const pinchRatio = dist2d(lm[THUMB_TIP], lm[INDEX_TIP]) / handScale;
+
+      // Mirrored so hand-right = screen-right from the user's perspective
+      const raw = {
+        x: 1 - (lm[THUMB_TIP].x + lm[INDEX_TIP].x) / 2,
+        y: (lm[THUMB_TIP].y + lm[INDEX_TIP].y) / 2,
+      };
+      const palmRaw = { x: 1 - lm[MIDDLE_MCP].x, y: lm[MIDDLE_MCP].y };
+
+      let state = this.handStates.get(label);
+      if (!state) {
+        state = { pinching: false, grab: raw, palm: palmRaw };
+        this.handStates.set(label, state);
+      }
+
+      // Hysteresis so the pinch doesn't flicker on/off at the threshold
+      if (state.pinching && pinchRatio > PINCH_OFF) state.pinching = false;
+      else if (!state.pinching && pinchRatio < PINCH_ON) state.pinching = true;
+
+      state.grab = {
+        x: state.grab.x + (raw.x - state.grab.x) * SMOOTHING,
+        y: state.grab.y + (raw.y - state.grab.y) * SMOOTHING,
+      };
+      state.palm = {
+        x: state.palm.x + (palmRaw.x - state.palm.x) * SMOOTHING,
+        y: state.palm.y + (palmRaw.y - state.palm.y) * SMOOTHING,
+      };
+
+      if (state.pinching) pinchedGrabs.push(state.grab);
+      else if (isOpenHand(lm)) openPalms.push(state.palm);
+    });
+
+    // Drop state for hands that left the frame
+    for (const key of [...this.handStates.keys()]) {
+      if (!seen.has(key)) this.handStates.delete(key);
+    }
+
+    const canDissect = !!(this.callbacks.canDissect && this.callbacks.canDissect());
+    let mode = "idle";
+    if (pinchedGrabs.length >= 2) mode = "zoom";
+    else if (pinchedGrabs.length === 1) mode = "spin";
+    else if (openPalms.length >= 2 && canDissect) mode = "dissect";
+
+    // Reset reference points on any mode change to avoid jumps
+    if (mode !== this.prevMode) {
+      this.prevSpinGrab = null;
+      this.prevZoomDist = null;
+      this.prevMode = mode;
+    }
+
+    let pct = 0;
+    if (mode === "spin") {
+      const grab = pinchedGrabs[0];
+      if (this.prevSpinGrab) {
+        const dx = grab.x - this.prevSpinGrab.x;
+        const dy = grab.y - this.prevSpinGrab.y;
+        if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) {
+          this.callbacks.onRotate(dx * ROTATE_SPEED, dy * ROTATE_SPEED);
+        }
+      }
+      this.prevSpinGrab = grab;
+    } else if (mode === "zoom") {
+      const d = Math.hypot(pinchedGrabs[0].x - pinchedGrabs[1].x, pinchedGrabs[0].y - pinchedGrabs[1].y);
+      if (this.prevZoomDist && d > 1e-4) {
+        // Spread hands apart -> factor < 1 -> camera moves closer
+        const factor = Math.min(1.18, Math.max(0.85, this.prevZoomDist / d));
+        this.callbacks.onZoom(factor);
+      }
+      this.prevZoomDist = d;
+    } else if (mode === "dissect") {
+      const d = Math.hypot(openPalms[0].x - openPalms[1].x, openPalms[0].y - openPalms[1].y);
+      const v = Math.min(1, Math.max(0, (d - 0.28) / 0.45));
+      pct = Math.round((v * 100) / 5) * 5;
+      if (this.callbacks.onExplode) this.callbacks.onExplode(v);
+    }
+
+    this.emitStatus({ hands: landmarks.length, mode, pct });
+  }
+
+  emitStatus(status) {
+    const l = this.lastStatus;
+    if (status.hands !== l.hands || status.mode !== l.mode || status.pct !== l.pct) {
+      this.lastStatus = status;
+      this.callbacks.onStatus(status);
+    }
+  }
+
+  drawOverlay(landmarks) {
+    const ctx = this.overlay.getContext("2d");
+    if (!ctx) return;
+    const { width, height } = this.overlay;
+    ctx.clearRect(0, 0, width, height);
+
+    for (const lm of landmarks) {
+      const thumb = lm[THUMB_TIP];
+      const index = lm[INDEX_TIP];
+      // Overlay canvas sits on the mirrored video preview, so mirror x here too
+      const tx = (1 - thumb.x) * width;
+      const ty = thumb.y * height;
+      const ix = (1 - index.x) * width;
+      const iy = index.y * height;
+
+      const handScale = dist2d(lm[WRIST], lm[MIDDLE_MCP]);
+      const pinched = handScale > 1e-6 && dist2d(thumb, index) / handScale < PINCH_ON;
+
+      ctx.strokeStyle = pinched ? "#66a6ff" : "rgba(48,150,255,0.5)";
+      ctx.lineWidth = pinched ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(ix, iy);
+      ctx.stroke();
+
+      ctx.fillStyle = pinched ? "#66a6ff" : "rgba(48,150,255,0.7)";
+      for (const [x, y] of [[tx, ty], [ix, iy]]) {
+        ctx.beginPath();
+        ctx.arc(x, y, pinched ? 5 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+function dist2d(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// Open hand = at least 3 of 4 fingers extended (fingertip farther from the wrist than its middle joint)
+function isOpenHand(lm) {
+  return FINGERS.filter(([tip, pip]) => dist2d(lm[tip], lm[WRIST]) > dist2d(lm[pip], lm[WRIST]) * 1.08).length >= 3;
+}
+
+
+/* ═══════════ SolidWorks hologram layer ═══════════ */
+// SolidWorks hologram, rendered inside the Ultron scene (same camera, bloom and blue grade).
+// Data comes from the same endpoints as before: /api/cad/model and /api/cad/mesh/<id>.
+function createCadLayer(opts) {
+  const { THREE, STLLoader, scene, orb } = opts;
+  const msg = opts.msg || (() => {});
+  const C_BRIGHT = 0x3096ff;
+  const C_MID = 0x0078dd;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  const holder = new THREE.Group(); // scaled to fit; fades in as the orb fades out
+  const root = new THREE.Group();   // centred model
+  holder.add(root);
+  holder.visible = false;
+  scene.add(holder);
+
+  // Holographic body: faint face, bright rims (fresnel), additive so bloom picks it up
+  function bodyMaterial(hex, base, rim) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(hex) },
+        uBase: { value: base },
+        uRim: { value: rim },
+      },
+      vertexShader: `
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          vN = normalize(normalMatrix * normal);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vV = -mv.xyz;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uBase;
+        uniform float uRim;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.0);
+          gl_FragColor = vec4(uColor * 1.2, uBase + uRim * f);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+  }
+  const bodyMat = bodyMaterial(C_MID, 0.1, 0.75);
+  const flagMat = bodyMaterial(0xff2a1a, 0.3, 0.9);   // parts flagged by the design review
+  const edgeMat = new THREE.LineBasicMaterial({
+    color: C_BRIGHT, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+
+  let instances = [];   // {name, mesh, edges, base:Matrix4, center:Vector3}
+  let liveGeoms = [];
+  let fit = 1, modelSize = 1, has = false, loadedVersion = 0, loading = false;
+  let lastHidden = [], lastFlagged = [];
+  let blend = 0, blendTarget = 0;                 // 0 = orb, 1 = model
+  let explode = 0, explodeTarget = 0;
+
+  function snapUnit(ratio) { // STL units -> metres, snapped to a real unit
+    const units = [1, 0.001, 0.0254, 0.01, 0.1];
+    return units.reduce((b, u) => (Math.abs(Math.log(ratio / u)) < Math.abs(Math.log(ratio / b)) ? u : b), 0.001);
+  }
+
+  async function load() {
+    if (loading) return false;
+    loading = true;
+    try {
+      msg("LOADING GEOMETRY…", 0);
+      const model = await (await fetch("/api/cad/model")).json();
+      if (!model.instances || !model.instances.length) { msg("NO MODEL EXPORTED YET", 4000); return false; }
+
+      // clear previous model + reset transforms so bounds are measured in a clean frame
+      while (root.children.length) root.remove(root.children[0]);
+      liveGeoms.forEach((g) => g.dispose());
+      liveGeoms = []; instances = [];
+
+      const loader = new STLLoader();
+      const geoms = {};
+      const entries = Object.entries(model.meshes);
+      let next = 0, totalVerts = 0;
+      const worker = async () => { // 3 downloads at a time: big assemblies no longer spike memory
+        while (next < entries.length) {
+          const [id, info] = entries[next++];
+          try {
+            const g = await loader.loadAsync(`/api/cad/mesh/${id}`);
+            g.computeBoundingBox();
+            const size = g.boundingBox.getSize(new THREE.Vector3()).length() || 1;
+            const k = info.diag_m ? snapUnit(info.diag_m / size) : 0.001;
+            g.scale(k, k, k);
+            g.computeVertexNormals();
+            geoms[id] = g; liveGeoms.push(g); totalVerts += g.attributes.position.count;
+            msg(`LOADING PARTS ${Object.keys(geoms).length}/${entries.length}`, 0);
+          } catch (e) { console.warn("mesh failed", id, e); }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+
+      const edgesOn = totalVerts < 2500000; // outlines are skipped on very heavy models to stay smooth
+      const edges = {};
+      if (edgesOn) {
+        for (const [id, g] of Object.entries(geoms)) {
+          if (g.attributes.position.count < 300000) { edges[id] = new THREE.EdgesGeometry(g, 28); liveGeoms.push(edges[id]); }
+        }
+      }
+      for (const inst of model.instances) {
+        const g = geoms[inst.mesh];
+        if (!g) continue;
+        const m = new THREE.Mesh(g, bodyMat);
+        const l = edges[inst.mesh] ? new THREE.LineSegments(edges[inst.mesh], edgeMat) : null;
+        const base = new THREE.Matrix4().fromArray(inst.matrix);
+        for (const o of [m, l]) {
+          if (!o) continue;
+          o.matrixAutoUpdate = false;
+          o.matrix.copy(base);
+          o.frustumCulled = false;
+          root.add(o);
+        }
+        instances.push({ name: inst.name, mesh: m, edges: l, base, center: new THREE.Vector3() });
+      }
+      if (!instances.length) { msg("MODEL HAD NO USABLE MESHES", 4000); return false; }
+
+      // measure in a clean frame (frames render while meshes download, so reset right here, synchronously)
+      root.position.set(0, 0, 0);
+      holder.scale.setScalar(1);
+      holder.updateMatrixWorld(true);
+      for (const i of instances) new THREE.Box3().setFromObject(i.mesh).getCenter(i.center);
+      const box = new THREE.Box3().setFromObject(root);
+      const centre = box.getCenter(new THREE.Vector3());
+      modelSize = box.getSize(new THREE.Vector3()).length() || 1;
+      fit = 3.2 / modelSize;
+      root.position.copy(centre).multiplyScalar(-1);
+      for (const i of instances) i.center.sub(centre);
+
+      has = true; loadedVersion = model.version;
+      applyExplode(); applyHidden(lastHidden); applyFlagged(lastFlagged);
+      if (opts.onLoaded) opts.onLoaded({ title: model.title, count: instances.length, light: !edgesOn });
+      return true;
+    } catch (e) {
+      console.error(e);
+      msg("HOLOGRAM LOAD FAILED: " + (e.message || e), 6000);
+      return false;
+    } finally {
+      loading = false;
+    }
+  }
+
+  function applyExplode() {
+    const e = explode;
+    for (const i of instances) {
+      const d = i.center.clone();
+      const len = d.length();
+      d.normalize().multiplyScalar(e * modelSize * 0.55 * (len > 1e-6 ? 1 : 0));
+      const m = new THREE.Matrix4().makeTranslation(d.x, d.y, d.z).multiply(i.base);
+      i.mesh.matrix.copy(m);
+      if (i.edges) i.edges.matrix.copy(m);
+    }
+  }
+
+  function applyHidden(list) {
+    lastHidden = list;
+    const hide = list.map((s) => s.toLowerCase());
+    const exact = new Set(instances.map((i) => i.name.toLowerCase()));
+    for (const i of instances) {
+      const n = i.name.toLowerCase();
+      // an exact component name only hides that component; free text ("bolt") matches any part containing it
+      const hidden = hide.some((h) => n === h || (!exact.has(h) && n.includes(h)));
+      i.mesh.visible = !hidden;
+      if (i.edges) i.edges.visible = !hidden;
+    }
+  }
+
+  function applyFlagged(list) {
+    lastFlagged = list;
+    const bad = new Set(list.map((s) => s.toLowerCase()));
+    for (const i of instances) i.mesh.material = bad.has(i.name.toLowerCase()) ? flagMat : bodyMat;
+  }
+
+  function showModel(on) {
+    if (on && !has) return false;
+    blendTarget = on ? 1 : 0;
+    orb.setAutoRotate(on && opts.autoSpin !== false);
+    if (opts.onView) opts.onView(!!on);
+    return true;
+  }
+
+  function setExplode(v) { explodeTarget = clamp(v, 0, 1); }
+
+  // called every frame from the orb's render loop
+  function update(t, dt) {
+    if (Math.abs(blendTarget - blend) > 1e-3) {
+      blend += (blendTarget - blend) * (1 - Math.exp(-dt * 3.2));
+      if (Math.abs(blendTarget - blend) <= 1e-3) blend = blendTarget;
+    }
+    orb.setOrbBlend(blend);
+    holder.visible = has && blend > 0.01;
+    const s = blend * blend * (3 - 2 * blend); // smoothstep
+    holder.scale.setScalar(Math.max(1e-4, fit * s));
+
+    const ex = explode + (explodeTarget - explode) * (1 - Math.exp(-dt * 8));
+    if (Math.abs(ex - explode) > 1e-4) {
+      explode = ex;
+      applyExplode();
+      if (opts.onExplode) opts.onExplode(ex);
+    }
+  }
+
+  return {
+    load, update, showModel, setExplode, applyHidden, applyFlagged,
+    getVersion: () => loadedVersion,
+    isLoading: () => loading,
+    hasModel: () => has,
+    isShown: () => has && blendTarget === 1,
+    getExplodeTarget: () => explodeTarget,
+    getHidden: () => lastHidden,
+    getFlagged: () => lastFlagged,
+  };
+}
+
+
+/* ═══════════ main: wires orb + hologram + gestures + keys + voice commands ═══════════ */
+const $ = (id) => document.getElementById(id);
+const hudMsg = window.hudMsg;
+
+let deps;
+try {
+  const [THREE, oc, ec, rp, ub, sp, stl] = await Promise.all([
+    import("three"),
+    import("three/addons/controls/OrbitControls.js"),
+    import("three/addons/postprocessing/EffectComposer.js"),
+    import("three/addons/postprocessing/RenderPass.js"),
+    import("three/addons/postprocessing/UnrealBloomPass.js"),
+    import("three/addons/postprocessing/ShaderPass.js"),
+    import("three/addons/loaders/STLLoader.js"),
+  ]);
+  deps = {
+    THREE,
+    OrbitControls: oc.OrbitControls,
+    EffectComposer: ec.EffectComposer,
+    RenderPass: rp.RenderPass,
+    UnrealBloomPass: ub.UnrealBloomPass,
+    ShaderPass: sp.ShaderPass,
+    STLLoader: stl.STLLoader,
+  };
+} catch (err) {
+  console.error(err);
+  hudMsg("3D ENGINE FAILED TO LOAD — CHECK YOUR INTERNET CONNECTION", 0);
+  throw err;
+}
+
+const orb = createOrbScene($("orbRoot"), deps);
+orb.renderer.domElement.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();
+  hudMsg("GRAPHICS CONTEXT LOST — RELOAD THE HUD (CTRL+R)", 0);
+});
+
+/* ——— hologram layer ——— */
+const cad = createCadLayer({
+  THREE: deps.THREE,
+  STLLoader: deps.STLLoader,
+  scene: orb.scene,
+  orb,
+  msg: hudMsg,
+  onExplode: (v) => { $("explode").value = v; },
+  onView: () => renderUi(),
+  onLoaded: (info) => {
+    window.hudSetDefault(`${info.title} — ${info.count} COMPONENT(S)` + (info.light ? " (LIGHT MODE: HEAVY MODEL)" : ""));
+    hudMsg(`HOLOGRAM READY: ${info.title}`, 5000);
+    cad.showModel(true);
+  },
+});
+orb.addFrameHook((t, dt) => cad.update(t, dt));
+
+/* ——— UI state ——— */
+const MODE_LABEL = { idle: "STANDBY", spin: "SPIN", zoom: "ZOOM", dissect: "DISSECT" };
+let camera = "off"; // off | starting | on | error
+let tracker = null;
+let lastStatus = { hands: 0, mode: "idle", pct: 0 };
+
+function renderUi() {
+  const on = camera === "on";
+  const key = (k) => `<span class="key">${k}</span>`;
+  const line1 = `${key("DRAG")} spin&nbsp;&nbsp;${key("SCROLL")} zoom`;
+  const line2 = on
+    ? `${key("PINCH + MOVE")} spin&nbsp;&nbsp;${key("PINCH BOTH HANDS ± SPREAD")} zoom` +
+      (cad.isShown() ? `&nbsp;&nbsp;${key("OPEN BOTH HANDS ± SPREAD")} dissect` : "")
+    : `${key("G")} hand gestures&nbsp;&nbsp;${key("R")} reset&nbsp;&nbsp;${key("+/−")} zoom`;
+  const line3 = `${key("O")} open hologram&nbsp;&nbsp;${key("E")} dissect&nbsp;&nbsp;${key("V")} orb / model&nbsp;&nbsp;${key("H")} panels`;
+  const line4 = `${key("W")} world monitor&nbsp;&nbsp;${key("F")} finance monitor&nbsp;&nbsp;${key("ESC")} close monitor`;
+  $("keys").innerHTML = `<div>${line1}</div><div>${line2}</div><div>${line3}</div><div>${line4}</div>`;
+
+  const b = $("btnCam");
+  b.setAttribute("aria-pressed", String(on));
+  b.disabled = camera === "starting";
+  b.textContent = camera === "starting" ? "INITIALIZING…" : on ? "GESTURES ON" : "GESTURES OFF";
+  $("camPanel").classList.toggle("visible", on);
+  $("camStatus").textContent = lastStatus.hands > 0
+    ? `${lastStatus.hands} HAND${lastStatus.hands > 1 ? "S" : ""} · ${MODE_LABEL[lastStatus.mode]}${lastStatus.mode === "dissect" ? " " + lastStatus.pct + "%" : ""}`
+    : "SHOW HANDS";
+
+  const shown = cad.isShown();
+  $("btnView").disabled = !cad.hasModel();
+  $("btnView").textContent = shown ? "SHOW ORB" : "SHOW MODEL";
+  $("explodeBox").style.display = cad.hasModel() ? "flex" : "none";
+}
+
+function touched() { orb.setAutoRotate(false); } // any manual control stops the idle spin of the hologram
+
+/* ——— hand gestures ——— */
+async function startGestures() {
+  if (tracker) return;
+  camera = "starting";
+  $("camError").style.display = "none";
+  renderUi();
+  const t = new HandTracker($("cam"), $("camOverlay"), {
+    onRotate: (dt, dp) => { touched(); orb.rotateBy(dt, dp); },
+    onZoom: (f) => { touched(); orb.zoomBy(f); },
+    onExplode: (v) => { touched(); cad.setExplode(v); },
+    canDissect: () => cad.isShown(),
+    onStatus: (s) => { lastStatus = s; renderUi(); },
+  });
+  tracker = t;
+  try {
+    await t.start();
+    camera = "on";
+  } catch (err) {
+    console.error(err);
+    tracker = null;
+    t.stop();
+    camera = "error";
+    $("camError").textContent = err && err.name === "NotAllowedError" ? "CAMERA ACCESS DENIED" : "TRACKING INIT FAILED";
+    $("camError").style.display = "block";
+  }
+  renderUi();
+}
+function stopGestures() {
+  if (tracker) tracker.stop();
+  tracker = null;
+  camera = "off";
+  lastStatus = { hands: 0, mode: "idle", pct: 0 };
+  renderUi();
+}
+function toggleGestures() { if (tracker) stopGestures(); else startGestures(); }
+
+/* ——— buttons ——— */
+$("btnCam").onclick = toggleGestures;
+$("btnIn").onclick = () => { touched(); orb.zoomIn(); };
+$("btnOut").onclick = () => { touched(); orb.zoomOut(); };
+$("btnReset").onclick = () => { orb.resetView(); };
+$("btnView").onclick = () => { cad.showModel(!cad.isShown()); };
+$("explode").addEventListener("input", (e) => { touched(); cad.setExplode(+e.target.value); });
+orb.renderer.domElement.addEventListener("pointerdown", touched);
+orb.renderer.domElement.addEventListener("wheel", touched, { passive: true });
+
+/* ——— keyboard ——— */
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  switch (e.key) {
+    case "+": case "=": touched(); orb.zoomIn(); break;
+    case "-": case "_": touched(); orb.zoomOut(); break;
+    case "r": case "R": orb.resetView(); break;
+    case "g": case "G": toggleGestures(); break;
+    case "o": case "O": window.openHologram(); break;
+    case "v": case "V":
+      if (cad.hasModel()) cad.showModel(!cad.isShown()); else hudMsg("NO MODEL LOADED YET — PRESS O TO OPEN THE HOLOGRAM", 4000);
+      break;
+    case "e": case "E":
+      if (cad.hasModel()) { touched(); cad.setExplode(cad.getExplodeTarget() > 0.5 ? 0 : 1); }
+      else hudMsg("NO MODEL LOADED YET — PRESS O TO OPEN THE HOLOGRAM", 4000);
+      break;
+    case "w": case "W": window.openMonitor("world"); break;
+    case "f": case "F": window.openMonitor("finance"); break;
+    case "h": case "H": document.body.classList.toggle("panels-hidden"); break;
+  }
+});
+orb.renderer.domElement.addEventListener("dblclick", () => { if (cad.hasModel()) cad.setExplode(cad.getExplodeTarget() > 0.5 ? 0 : 1); });
+
+/* ——— voice / backend commands (polls /api/cad/state, same protocol as before) ——— */
+let lastExplodeSeq = 0, lastCmdSeq = 0, wasExporting = false, cmdPrimed = false;
+function runCmd(c) {
+  const k = c.amount || 1;
+  switch (c.name) {
+    case "zoom_in": orb.zoomBy(Math.pow(0.65, k)); break;
+    case "zoom_out": orb.zoomBy(Math.pow(1.55, k)); break;
+    case "rotate_left": orb.rotateBy(-0.8 * k, 0); break;
+    case "rotate_right": orb.rotateBy(0.8 * k, 0); break;
+    case "rotate_up": orb.rotateBy(0, -0.5 * k); break;
+    case "rotate_down": orb.rotateBy(0, 0.5 * k); break;
+    case "reset_view": orb.resetView(); break;
+  }
+  touched();
+}
+async function refreshCad() {
+  try {
+    const s = await (await fetch("/api/cad/state")).json();
+    if (s.export && s.export.running) {
+      wasExporting = true;
+      hudMsg("EXPORTING FROM SOLIDWORKS… " + (s.export.progress || ""), 0);
+    } else if (wasExporting) {
+      wasExporting = false;
+      hudMsg(String((s.export && s.export.message) || "").toUpperCase(), 5000);
+    }
+    if (s.version > cad.getVersion() && !cad.isLoading()) { await cad.load(); renderUi(); } // new export finished (button or voice)
+    if (s.explode_seq !== lastExplodeSeq) { lastExplodeSeq = s.explode_seq; cad.setExplode(s.explode); }
+    if (s.cmd && s.cmd.seq !== lastCmdSeq) { if (cmdPrimed) runCmd(s.cmd); lastCmdSeq = s.cmd.seq; }
+    if (s.cmd) cmdPrimed = true; // ignore commands that were issued before this page loaded
+    if (JSON.stringify(s.hidden) !== JSON.stringify(cad.getHidden())) cad.applyHidden(s.hidden || []);
+    if (JSON.stringify(s.flagged || []) !== JSON.stringify(cad.getFlagged())) cad.applyFlagged(s.flagged || []);
+  } catch (e) { /* backend busy: try again next tick */ }
+}
+setInterval(refreshCad, 300);
+renderUi();
+
+</script>
+</body>
+</html>
